@@ -32,7 +32,8 @@
   integration test runs a task too.
 - A composite's `ComposeCall.PutFile` and a task's share one
   implementation.
-- Requires `logos-golang-protocol` v0.65.0.
+- Requires `logos-golang-protocol` v0.65.0 and `logos-golang-module-core`
+  v0.3.7.
 
 ## v0.6.0
 

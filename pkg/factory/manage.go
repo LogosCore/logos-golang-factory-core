@@ -120,6 +120,14 @@ func (m *manager) apply(ctx context.Context, live map[string]any) {
 	}
 }
 
+// isDraining reports whether the instance drains: it takes no new build, nor
+// a factory command's task.
+func (m *manager) isDraining() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.draining
+}
+
 func (m *manager) drain(_ context.Context, _ map[string]any, actor *protocol.Actor) (any, error) {
 	return m.setDraining(true, actor), nil
 }

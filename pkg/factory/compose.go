@@ -170,6 +170,14 @@ func (c ComposeCall) Download(ctx context.Context, f protocol.BuildFile, path st
 // upload has its length, and checks that core kept what it sent. name is
 // the file's, without a path.
 func (c ComposeCall) PutFile(ctx context.Context, name, mediaType string, body io.Reader) (protocol.BuildFile, error) {
+	return c.putTaskFile(ctx, c.UploadURL, name, mediaType, body)
+}
+
+// putTaskFile puts a file for a task at upload, its call's upload URL (a
+// composite's, a factory command's): body read to its end, spooled so that
+// the upload has its length, and core's answer checked against what was
+// sent.
+func (t transfers) putTaskFile(ctx context.Context, upload, name, mediaType string, body io.Reader) (protocol.BuildFile, error) {
 	if err := checkFileName(name); err != nil {
 		return protocol.BuildFile{}, fmt.Errorf("put %q: %w", name, err)
 	}
@@ -183,7 +191,7 @@ func (c ComposeCall) PutFile(ctx context.Context, name, mediaType string, body i
 	if mediaType != "" {
 		header.Set("Content-Type", mediaType)
 	}
-	resp, err := c.put(ctx, c.UploadURL, spooled, n, header)
+	resp, err := t.put(ctx, upload, spooled, n, header)
 	if err != nil {
 		return protocol.BuildFile{}, fmt.Errorf("put %s: %w", name, err)
 	}

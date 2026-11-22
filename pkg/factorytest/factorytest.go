@@ -1,9 +1,10 @@
-// Package factorytest runs a factory's builder and composites in process, for
-// the factory's tests. A Store stands in for core's transfer endpoints, at
-// absolute URLs a build's or a call's links can name; Run runs one build
-// through the same checks, plan, Job and result as factory.Run, and returns
-// what core would receive and the artifact uploaded; Compose answers one
-// factory.compose call as factory.Run would.
+// Package factorytest runs a factory's builder, composites and factory
+// commands in process, for the factory's tests. A Store stands in for core's
+// transfer endpoints, at absolute URLs a build's or a call's links can name;
+// Run runs one build through the same checks, plan, Job and result as
+// factory.Run, and returns what core would receive and the artifact uploaded;
+// Compose answers one factory.compose call as factory.Run would; Command runs
+// one factory command's task.
 package factorytest
 
 import (
@@ -237,6 +238,79 @@ func Compose(t testing.TB, code factory.Composer, store *Store, call protocol.Co
 	ctx, cancel := context.WithDeadline(context.Background(), call.Deadline)
 	defer cancel()
 	return factory.ComposeOnce(ctx, code, call, store.srv.Client())
+}
+
+// BuildArtifact serves content as a session's build's artifact, as a factory
+// command's call names it (protocol.BuildRecord.Artifact).
+func (s *Store) BuildArtifact(filename, mediaType string, content []byte) *protocol.BuildRecordArtifact {
+	sum := sha256.Sum256(content)
+	return &protocol.BuildRecordArtifact{BuildArtifact: protocol.BuildArtifact{Filename: filename, Size: int64(len(content)),
+		SHA256: hex.EncodeToString(sum[:]), MediaType: mediaType}, URL: s.Link(content)}
+}
+
+// Session is a session of schema's first target, on its first platform, as
+// a factory command's call carries it: number 1, its hello the platform's os
+// and arch, its build a new one's. Fields a test needs can be set on it.
+func Session(schema protocol.BuildSchema) protocol.SessionRecord {
+	target, platform := "", "any/any"
+	if len(schema.Targets) > 0 {
+		target = schema.Targets[0].ID
+		if len(schema.Targets[0].Platforms) > 0 {
+			platform = schema.Targets[0].Platforms[0]
+		}
+	}
+	os, arch, _ := strings.Cut(platform, "/")
+	return protocol.SessionRecord{SessionID: protocol.NewID(), Number: 1, OperationID: protocol.NewID(), BuildID: protocol.NewID(),
+		Target: target, Platform: platform, CreatedAt: time.Now().UTC(), Hello: protocol.SessionHello{OS: os, Arch: arch}}
+}
+
+// BuildOf is session's build as a factory command's call carries it: its
+// target and platform, made a minute before, its request a factory.build
+// payload of the build's id, target, platform and schema version. Fields a
+// test needs can be set on it (Request, Files, Artifact).
+func BuildOf(schema protocol.BuildSchema, session protocol.SessionRecord) protocol.BuildRecord {
+	req, _ := json.Marshal(map[string]any{"build_id": session.BuildID, "target": session.Target, "platform": session.Platform,
+		"schema_version": schema.Version})
+	return protocol.BuildRecord{BuildID: session.BuildID, Target: session.Target, Platform: session.Platform,
+		SchemaVersion: schema.Version, CreatedAt: session.CreatedAt.Add(-time.Minute), Request: req}
+}
+
+// Command runs code on call, as factory.Run runs a factory.command
+// (factory.CommandOnce), and returns what core would receive: the task's
+// output and its result. It fills in what core adds to a call when call
+// leaves it out: the task id, a session and its build (Session, BuildOf; a
+// session made for a build call names, or a build for its session), and the
+// store's upload URL for the task. A call that is not one core sends for
+// schema, or that the factory refuses, fails the test.
+func Command(t testing.TB, schema protocol.BuildSchema, code factory.FactoryCommand, store *Store, call protocol.FactoryCommandRequest) factory.CommandOutcome {
+	t.Helper()
+	if call.TaskID == "" {
+		call.TaskID = protocol.NewID()
+	}
+	switch {
+	case call.Session.SessionID == "" && call.Build.BuildID == "":
+		call.Session = Session(schema)
+		call.Build = BuildOf(schema, call.Session)
+	case call.Session.SessionID == "":
+		s := Session(schema)
+		s.BuildID, s.Target, s.Platform = call.Build.BuildID, call.Build.Target, call.Build.Platform
+		call.Session = s
+	case call.Build.BuildID == "":
+		call.Build = BuildOf(schema, call.Session)
+	}
+	if call.UploadURL == "" {
+		call.UploadURL = store.UploadURL(call.TaskID)
+	}
+	if err := call.ValidateFor(schema); err != nil {
+		t.Fatalf("not a call core sends: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := factory.CommandOnce(ctx, schema, code, call, store.srv.Client())
+	if err != nil {
+		t.Fatalf("factory refused the call: %v", err)
+	}
+	return out
 }
 
 // Build is Run for a test that only needs the result core would receive and

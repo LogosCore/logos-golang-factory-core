@@ -1,5 +1,39 @@
 # Changelog
 
+## v0.7.0
+
+- **Factory commands** (docs: contracts/factory-commands). A factory gives
+  the code of each factory command of its build schema in
+  `Config.FactoryCommands`, a `FactoryCommand` by command id (Run refuses a
+  factory command without one, and one for another id), and Run serves
+  `factory.command` and `factory.command.cancel` for them:
+  - each call is checked against the schema
+    (`protocol.FactoryCommandRequest.ValidateFor`) and accepted at once, its
+    task run in the background; a task sent again is accepted again and
+    never run twice, and one cancelled before it came is accepted and never
+    run;
+  - `MaxConcurrentCommands` tasks at once (4 by default): past them, while
+    the instance drains and while the factory stops, a task is answered
+    `busy`;
+  - the task's output is sent as it is written (`factory.command.output`:
+    reports of 16 KiB at most, 4 MiB in all, an empty one every minute while
+    nothing is printed), its last part before the result; `not_found` from
+    core stops the task's code;
+  - the result (`factory.command.result`) is sent until core answers: never
+    an invalid one (the task fails, saying why), data past 16 KiB put as a
+    file for the task; an error or a panic fails the task, as does a
+    shutdown ("the factory stopped during the task").
+- `CommandTask` is the call, with `Out` and `Printf`; `File`, `Credential`
+  and `CredentialList`; `ReadFile`, `Download` and `Artifact`;
+  `BuildRequest`; and `PutFile`. `CommandResult` is how it went.
+- Tests: `CommandOnce` runs one task in process; `factorytest.Command` fills
+  in what core adds (`factorytest.Session`, `BuildOf`), and
+  `factorytest.Store.BuildArtifact` serves a build's artifact. The AMQP
+  integration test runs a task too.
+- A composite's `ComposeCall.PutFile` and a task's share one
+  implementation.
+- Requires `logos-golang-protocol` v0.65.0.
+
 ## v0.6.0
 
 - **Composite commands** (docs: contracts/task-outsourcing). A factory gives

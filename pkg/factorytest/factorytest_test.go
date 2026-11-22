@@ -3,6 +3,7 @@ package factorytest
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/logoscore/logos-golang-factory-core/pkg/factory"
@@ -45,6 +46,82 @@ func TestBuild(t *testing.T) {
 	res, artifact := Build(t, schema, copier, st, request(input))
 	if res.Status != protocol.BuildSucceeded || string(artifact) != "payload" || res.Artifact.SHA256 != input.SHA256 {
 		t.Fatalf("result %+v, artifact %q", res, artifact)
+	}
+}
+
+// commandSchema is schema with a factory command, inspect, that takes a
+// capture file.
+var commandSchema = func() protocol.BuildSchema {
+	s := schema
+	s.FactoryCommands = []protocol.FactoryCommand{{ID: "inspect", Label: "Inspect a capture",
+		Params: []protocol.FieldSpec{{Key: "capture", Type: protocol.FieldFile, Label: "Capture"}}}}
+	return s
+}()
+
+// inspect reads its capture, its build's input file and artifact, puts a
+// report for the task, and returns more data than goes inline.
+var inspect = factory.FactoryCommandFunc(func(ctx context.Context, t *factory.CommandTask) (factory.CommandResult, error) {
+	read := func(f protocol.BuildFile, ok bool) string {
+		if !ok {
+			return "(none)"
+		}
+		b, err := t.ReadFile(ctx, f)
+		if err != nil {
+			return "(" + err.Error() + ")"
+		}
+		return string(b)
+	}
+	input, ok := t.Build.Files["in-1"]
+	t.Printf("capture %s, input %s, artifact %s, from %s", read(t.File("capture")), read(input, ok), read(t.Artifact()), t.Session.PeerAddress)
+	report, err := t.PutFile(ctx, "report.txt", "text/plain", strings.NewReader("all clear"))
+	if err != nil {
+		return factory.CommandResult{}, err
+	}
+	return factory.CommandResult{OK: true, Data: map[string]any{"blob": strings.Repeat("x", protocol.MaxFactoryCommandInline)},
+		Files: []protocol.BuildFile{report}}, nil
+})
+
+func TestCommand(t *testing.T) {
+	st := NewStore(t)
+	sess := Session(commandSchema)
+	sess.PeerAddress = "203.0.113.7"
+	b := BuildOf(commandSchema, sess)
+	b.Files = map[string]protocol.BuildFile{"in-1": st.File("in-1", "input.bin", "", []byte("payload"))}
+	b.Artifact = st.BuildArtifact("copy.bin", "", []byte("artifact"))
+	call := protocol.FactoryCommandRequest{Command: "inspect", Args: map[string]any{"capture": "cap-1"}, Session: sess, Build: b,
+		Files: map[string]protocol.BuildFile{"cap-1": st.File("cap-1", "edge.pcap", "", []byte("pcap"))}}
+	out := Command(t, commandSchema, inspect, st, call)
+	res := out.Result
+	if want := "capture pcap, input payload, artifact artifact, from 203.0.113.7\n"; string(out.Output) != want {
+		t.Fatalf("output %q, want %q", out.Output, want)
+	}
+	if res.State != protocol.EndDone || !res.OK || res.DataFile == "" || len(res.Data) != 0 || len(res.Files) != 1 || res.Validate() != nil {
+		t.Fatalf("result %+v", res)
+	}
+	data, ok := st.Put(res.DataFile)
+	if !ok || data.TaskID != res.TaskID || !bytes.Contains(data.Content, []byte(`"blob":"xxx`)) {
+		t.Fatalf("its data, put as a file: %+v", data.File)
+	}
+	report, ok := st.Put(res.Files[0])
+	if !ok || string(report.Content) != "all clear" || report.TaskID != res.TaskID {
+		t.Fatalf("its report: %+v", report)
+	}
+}
+
+// A call that names no session gets one, and its build.
+func TestCommandDefaults(t *testing.T) {
+	st := NewStore(t)
+	var got protocol.FactoryCommandRequest
+	out := Command(t, commandSchema, factory.FactoryCommandFunc(func(_ context.Context, task *factory.CommandTask) (factory.CommandResult, error) {
+		got = task.FactoryCommandRequest
+		return factory.CommandResult{OK: true}, nil
+	}), st, protocol.FactoryCommandRequest{Command: "inspect"})
+	if out.Result.State != protocol.EndDone || got.Session.Number != 1 || got.Session.Target != "copy" || got.Build.BuildID != got.Session.BuildID ||
+		got.UploadURL != st.UploadURL(got.TaskID) {
+		t.Fatalf("call %+v", got)
+	}
+	if r, err := got.Build.ReadRequest(); err != nil || r.BuildID != got.Build.BuildID {
+		t.Fatalf("its build's request: %+v %v", r, err)
 	}
 }
 

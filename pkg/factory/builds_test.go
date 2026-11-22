@@ -129,8 +129,11 @@ type fakeCore struct {
 	progress []protocol.BuildProgress
 	results  []protocol.BuildResult
 	chunks   []protocol.BuildLogChunk
-	order    []string // the types of the calls taken, in order
-	fail     func(typ string, n int) error
+	// outputs and commandResults are factory commands' (commands.go).
+	outputs        []protocol.FactoryCommandOutput
+	commandResults []protocol.FactoryCommandResult
+	order          []string // the types of the calls taken, in order
+	fail           func(typ string, n int) error
 }
 
 func newFakeCore() *fakeCore { return &fakeCore{calls: map[string]int{}} }
@@ -152,8 +155,20 @@ func (c *fakeCore) Call(_ context.Context, typ string, payload, _ any) error {
 		c.results = append(c.results, *p)
 	case protocol.BuildLogChunk:
 		c.chunks = append(c.chunks, p)
+	case protocol.FactoryCommandOutput:
+		c.outputs = append(c.outputs, p)
+	case protocol.FactoryCommandResult:
+		c.commandResults = append(c.commandResults, p)
 	}
 	return nil
+}
+
+// commands returns the factory commands' output reports and results core
+// took, in order.
+func (c *fakeCore) commands() ([]protocol.FactoryCommandOutput, []protocol.FactoryCommandResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.outputs), slices.Clone(c.commandResults)
 }
 
 // logged returns the log chunks core took and the types of the calls it

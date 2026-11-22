@@ -18,7 +18,8 @@ import (
 // TestIntegrationBuildOverAMQP runs a factory against a scripted core on a
 // real RabbitMQ: registration with the build schema and the builds section of
 // its management, factory.build on the rpc_queue, progress and the result on
-// logos.core.rpc, management requests, a composite's factory.compose, and the
+// logos.core.rpc, management requests, a composite's factory.compose, a
+// factory command's task (factory.command, its output and result), and the
 // deregister.
 //
 // Opt-in: INTEGRATION_AMQP_URL names a broker and a vhost no real core
@@ -37,6 +38,7 @@ func TestIntegrationBuildOverAMQP(t *testing.T) {
 	instance := "bob-it-" + protocol.NewID()
 	schema := testSchema()
 	schema.Commands = append(schema.Commands, protocol.BuildCommand{ID: "relay", Op: 3, Composite: true, Uses: []string{"shell"}})
+	schema.FactoryCommands = []protocol.FactoryCommand{whois}
 
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -55,6 +57,10 @@ func TestIntegrationBuildOverAMQP(t *testing.T) {
 				return uploadAndReturn(Result{})(ctx, job)
 			}),
 			Composers: map[string]Composer{"relay": decides(RunSubtasks(Subtask{Command: "shell", Args: map[string]any{"command": "id"}}))},
+			FactoryCommands: map[string]FactoryCommand{"whois": FactoryCommandFunc(func(_ context.Context, t *CommandTask) (CommandResult, error) {
+				t.Printf("looking up %s", t.Args["address"])
+				return CommandResult{OK: true, Data: map[string]any{"holder": "Example Net"}}, nil
+			})},
 		})
 	}()
 
@@ -117,6 +123,31 @@ func TestIntegrationBuildOverAMQP(t *testing.T) {
 		json.Unmarshal(rep.Payload, &decision) != nil || len(decision.Run) != 1 || decision.Run[0].Command != "shell" {
 		t.Fatalf("factory.compose reply %+v (error %+v)", rep, rep.Error)
 	}
+	// A factory command's tasks share the queue as well; draining stops
+	// them, and once resumed one runs, its output and result coming on
+	// logos.core.rpc.
+	if rep := core.call(t, reg.RPCQueue, protocol.TypeFactoryCommand, commandCall()); rep.Error == nil || rep.Error.Code != protocol.CodeBusy {
+		t.Fatalf("factory.command while draining: %+v", rep)
+	}
+	if rep := core.call(t, reg.RPCQueue, protocol.TypeMgmtActionInvoke, protocol.ActionInvokeRequest{
+		InvocationID: protocol.NewID(), Action: ActionResume,
+	}); rep.Status != protocol.StatusOK {
+		t.Fatalf("resume: %+v", rep.Error)
+	}
+	task := commandCall()
+	var taken protocol.FactoryCommandReply
+	if rep := core.call(t, reg.RPCQueue, protocol.TypeFactoryCommand, task); rep.Status != protocol.StatusOK ||
+		json.Unmarshal(rep.Payload, &taken) != nil || taken.Validate() != nil || taken.TaskID != task.TaskID {
+		t.Fatalf("factory.command reply %+v (error %+v)", rep, rep.Error)
+	}
+	var out protocol.FactoryCommandOutput
+	core.await(t, "the output", core.outputs, &out)
+	var ended protocol.FactoryCommandResult
+	core.await(t, "the factory command's result", core.commandResults, &ended)
+	if out.TaskID != task.TaskID || out.Seq != 1 || string(out.Out) != "looking up 203.0.113.7\n" ||
+		ended.State != protocol.EndDone || !ended.OK || string(ended.Data) != `{"holder":"Example Net"}` {
+		t.Fatalf("output %+v, result %+v", out, ended)
+	}
 
 	stop()
 	select {
@@ -139,6 +170,9 @@ type scriptedCore struct {
 	results     chan json.RawMessage
 	progress    chan json.RawMessage
 	deregisters chan json.RawMessage
+	// outputs and commandResults are a factory command's reports.
+	outputs        chan json.RawMessage
+	commandResults chan json.RawMessage
 }
 
 func startScriptedCore(t *testing.T, url string) *scriptedCore {
@@ -171,7 +205,8 @@ func startScriptedCore(t *testing.T, url string) *scriptedCore {
 
 	c := &scriptedCore{srv: srv, cli: cli, replies: replies,
 		registers: make(chan json.RawMessage, 8), results: make(chan json.RawMessage, 8),
-		progress: make(chan json.RawMessage, 8), deregisters: make(chan json.RawMessage, 8)}
+		progress: make(chan json.RawMessage, 8), deregisters: make(chan json.RawMessage, 8),
+		outputs: make(chan json.RawMessage, 8), commandResults: make(chan json.RawMessage, 8)}
 	go c.serve(requests)
 	return c
 }
@@ -186,6 +221,8 @@ func (c *scriptedCore) serve(requests <-chan amqp.Delivery) {
 		var payload struct {
 			Instance string `json:"instance"`
 			BuildID  string `json:"build_id"`
+			TaskID   string `json:"task_id"`
+			Seq      int64  `json:"seq"`
 		}
 		_ = json.Unmarshal(req.Payload, &payload)
 		var answer any
@@ -205,6 +242,12 @@ func (c *scriptedCore) serve(requests <-chan amqp.Delivery) {
 		case protocol.TypeFactoryBuildResult:
 			c.results <- req.Payload
 			answer = protocol.BuildResultReply{BuildID: payload.BuildID, Recorded: true}
+		case protocol.TypeFactoryCommandOutput:
+			c.outputs <- req.Payload
+			answer = protocol.FactoryCommandOutputReply{TaskID: payload.TaskID, Seq: payload.Seq, Ack: true}
+		case protocol.TypeFactoryCommandResult:
+			c.commandResults <- req.Payload
+			answer = protocol.FactoryCommandResultReply{TaskID: payload.TaskID, Recorded: true}
 		}
 		rep := protocol.NewErrorReply(req, source, protocol.CodeValidationFailed, "unknown type "+req.Type)
 		if answer != nil {

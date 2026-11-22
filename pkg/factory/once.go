@@ -95,6 +95,87 @@ func ComposeOnce(ctx context.Context, code Composer, req protocol.ComposeRequest
 	return rep.(protocol.Decision), nil
 }
 
+// CommandOutcome is what core would see of a factory command's task
+// CommandOnce ran: what its output reports carried, in order, and its result.
+type CommandOutcome struct {
+	Output []byte
+	Result protocol.FactoryCommandResult
+}
+
+// CommandOnce runs one factory command's task in process, without core or a
+// broker, the way Run serves a factory.command: req is checked against schema
+// (protocol.FactoryCommandRequest.ValidateFor), code runs with a CommandTask,
+// and what core would receive is returned: the output and the result (a large
+// data put as a file at req's UploadURL). A call the factory refuses comes
+// back as the error reply core would get (a *coreerrors.Error with its code).
+// The task's links are absolute URLs (factorytest.Store's): there is no core
+// whose paths they could be. It is for testing factory commands.
+func CommandOnce(ctx context.Context, schema protocol.BuildSchema, code FactoryCommand, req protocol.FactoryCommandRequest,
+	hc *http.Client) (CommandOutcome, error) {
+	if err := protocol.ValidateBuildSchema(schema); err != nil {
+		return CommandOutcome{}, fmt.Errorf("invalid build schema: %w", err)
+	}
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	core := &commandTrap{results: make(chan protocol.FactoryCommandResult, 1)}
+	r := newCommandRunner(schema, map[string]FactoryCommand{req.Command: code}, core, transfers{http: hc}, 1, nil,
+		func() *slog.Logger { return slog.New(slog.DiscardHandler) })
+	r.batch = 0 // no core to spare: send output as it comes
+	defer r.close(0)
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return CommandOutcome{}, err
+	}
+	if _, err := r.handleCommand(ctx, raw); err != nil {
+		return CommandOutcome{}, err
+	}
+	select {
+	case res := <-core.results:
+		return CommandOutcome{Output: core.output(), Result: res}, nil
+	case <-ctx.Done():
+		return CommandOutcome{}, ctx.Err()
+	}
+}
+
+// commandTrap stands in for core for CommandOnce: it keeps a task's output,
+// checking each report as core does, and its result.
+type commandTrap struct {
+	results chan protocol.FactoryCommandResult
+	mu      sync.Mutex
+	out     []byte
+}
+
+func (c *commandTrap) Call(_ context.Context, typ string, payload, _ any) error {
+	switch typ {
+	case protocol.TypeFactoryCommandOutput:
+		o, ok := payload.(protocol.FactoryCommandOutput)
+		if !ok {
+			return nil
+		}
+		if err := o.Validate(); err != nil {
+			return fmt.Errorf("an invalid output report: %w", err)
+		}
+		c.mu.Lock()
+		c.out = append(c.out, o.Out...)
+		c.mu.Unlock()
+	case protocol.TypeFactoryCommandResult:
+		if r, ok := payload.(protocol.FactoryCommandResult); ok {
+			select {
+			case c.results <- r:
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+func (c *commandTrap) output() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.out)
+}
+
 // resultTrap stands in for core: it keeps the progress, the log and the
 // result.
 type resultTrap struct {

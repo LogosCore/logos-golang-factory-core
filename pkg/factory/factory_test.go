@@ -76,6 +76,26 @@ func TestRunRefusesInvalidConfig(t *testing.T) {
 		}},
 		// Past the checks, factory.compose is served.
 		{"AMQPURL is required", func(c *Config) { compositing(c, map[string]Composer{"relay": decides(Decision{})}); c.AMQPURL = "" }},
+		// Factory commands (docs: Factory Commands): each needs its code.
+		{`factory command "whois" needs its code: FactoryCommands["whois"] is required`, func(c *Config) { commanding(c, nil) }},
+		{`the build schema has no factory command "decode": FactoryCommands names it`, func(c *Config) {
+			commanding(c, map[string]FactoryCommand{"whois": runs(CommandResult{OK: true}), "decode": runs(CommandResult{OK: true})})
+		}},
+		{"MaxConcurrentCommands must not be negative", func(c *Config) {
+			commanding(c, map[string]FactoryCommand{"whois": runs(CommandResult{OK: true})})
+			c.MaxConcurrentCommands = -1
+		}},
+		{`must not take "factory.command"`, func(c *Config) {
+			c.Handlers = map[string]mgmt.HandlerFunc{protocol.TypeFactoryCommand: noop}
+		}},
+		{`must not take "factory.command.cancel"`, func(c *Config) {
+			c.Handlers = map[string]mgmt.HandlerFunc{protocol.TypeFactoryCommandCancel: noop}
+		}},
+		// Past the checks, factory.command is served.
+		{"AMQPURL is required", func(c *Config) {
+			commanding(c, map[string]FactoryCommand{"whois": runs(CommandResult{OK: true})})
+			c.AMQPURL = ""
+		}},
 	} {
 		cfg := valid()
 		c.mutate(&cfg)
@@ -97,6 +117,13 @@ func translating(c *Config, codec codeclink.Codec) {
 func compositing(c *Config, code map[string]Composer) {
 	c.Build.Commands = append(c.Build.Commands, protocol.BuildCommand{ID: "relay", Op: 3, Composite: true, Uses: []string{"shell"}})
 	c.Composers = code
+}
+
+// commanding gives c's schema a factory command, whois, with code as the
+// factory's FactoryCommands.
+func commanding(c *Config, code map[string]FactoryCommand) {
+	c.Build.FactoryCommands = append(c.Build.FactoryCommands, whois)
+	c.FactoryCommands = code
 }
 
 // nopCodec answers nothing.

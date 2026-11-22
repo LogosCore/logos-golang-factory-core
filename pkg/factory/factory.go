@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/logoscore/logos-golang-factory-core/pkg/codeclink"
@@ -150,6 +151,17 @@ type Config struct {
 	// at once; one past it is answered busy, and core calls again. Defaults
 	// to DefaultMaxConcurrentDecisions.
 	MaxConcurrentDecisions int
+	// FactoryCommands are the code of the schema's factory commands, by
+	// command id (commands.go): one for each factory command of Build, and
+	// for no other id. Run serves factory.command and factory.command.cancel
+	// for them.
+	FactoryCommands map[string]FactoryCommand
+	// MaxConcurrentCommands is how many factory commands' tasks run at
+	// once; a factory.command past it is answered busy, and core offers the
+	// task to another instance, or again. Defaults to
+	// DefaultMaxConcurrentCommands. Draining the instance (its builds
+	// section) stops new tasks too.
+	MaxConcurrentCommands int
 }
 
 // checkComposers checks that code is the code of the schema's composite
@@ -215,6 +227,9 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := checkComposers(*cfg.Build, cfg.Composers); err != nil {
 		return fmt.Errorf("factory: %w", err)
 	}
+	if err := checkFactoryCommands(*cfg.Build, cfg.FactoryCommands); err != nil {
+		return fmt.Errorf("factory: %w", err)
+	}
 	switch {
 	case cfg.MaxConcurrentBuilds == 0:
 		cfg.MaxConcurrentBuilds = DefaultMaxConcurrentBuilds
@@ -226,6 +241,12 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.MaxConcurrentDecisions = DefaultMaxConcurrentDecisions
 	case cfg.MaxConcurrentDecisions < 0:
 		return errors.New("factory: MaxConcurrentDecisions must not be negative")
+	}
+	switch {
+	case cfg.MaxConcurrentCommands == 0:
+		cfg.MaxConcurrentCommands = DefaultMaxConcurrentCommands
+	case cfg.MaxConcurrentCommands < 0:
+		return errors.New("factory: MaxConcurrentCommands must not be negative")
 	}
 	if cfg.ShutdownGrace <= 0 {
 		cfg.ShutdownGrace = DefaultShutdownGrace
@@ -240,7 +261,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Core == nil {
 		cfg.Core = lifecycle.NewCoreClient()
 	}
-	for _, typ := range []string{protocol.TypeFactoryBuild, protocol.TypeFactoryBuildCancel, protocol.TypeFactoryCompose} {
+	for _, typ := range []string{protocol.TypeFactoryBuild, protocol.TypeFactoryBuildCancel, protocol.TypeFactoryCompose,
+		protocol.TypeFactoryCommand, protocol.TypeFactoryCommandCancel} {
 		if _, taken := cfg.Handlers[typ]; taken {
 			return fmt.Errorf("factory: Handlers must not take %q", typ)
 		}
@@ -264,9 +286,30 @@ func Run(ctx context.Context, cfg Config) error {
 		comp := newComposer(cfg.Composers, transfers{http: cfg.HTTPClient, core: cfg.CoreURL}, cfg.MaxConcurrentDecisions, ctx, logger)
 		mc.Handlers[protocol.TypeFactoryCompose] = comp.handleCompose
 	}
+	var cmds *commandRunner
+	if len(cfg.FactoryCommands) > 0 {
+		cmds = newCommandRunner(*cfg.Build, cfg.FactoryCommands, cfg.Core, transfers{http: cfg.HTTPClient, core: cfg.CoreURL},
+			cfg.MaxConcurrentCommands, m.isDraining, logger)
+		mc.Handlers[protocol.TypeFactoryCommand] = cmds.handleCommand
+		mc.Handlers[protocol.TypeFactoryCommandCancel] = cmds.handleCancel
+	}
+	// closeAll stops the builds and the factory commands' tasks at once, and
+	// waits up to grace for both to report.
+	closeAll := func(grace time.Duration) {
+		var wg sync.WaitGroup
+		if cmds != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				cmds.close(grace)
+			}()
+		}
+		m.close(grace)
+		wg.Wait()
+	}
 	mc.Options = append([]lifecycle.Option{lifecycle.WithRegisterField(protocol.RegisterFieldBuild, *cfg.Build)}, cfg.Options...)
 	if err := manage(&mc, m); err != nil {
-		m.close(0)
+		closeAll(0)
 		return fmt.Errorf("factory: %w", err)
 	}
 
@@ -293,12 +336,12 @@ func Run(ctx context.Context, cfg Config) error {
 	case err := <-done: // an invalid module config; nothing was served
 		stopLink()
 		<-linkDone
-		m.close(0)
+		closeAll(0)
 		return err
 	case <-ctx.Done():
 	}
 	<-linkDone
-	m.close(cfg.ShutdownGrace)
+	closeAll(cfg.ShutdownGrace)
 	stopSession()
 	return <-done
 }

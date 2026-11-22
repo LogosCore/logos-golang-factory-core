@@ -192,6 +192,41 @@ for the task (`PutFile`) that a later subtask may send. For tests,
 `factorytest.Compose` answers one call as Run would, its links on a
 `factorytest.Store`.
 
+## Factory commands
+
+A factory command is one the factory runs itself, never a minion: every
+session of its builds has it (docs: contracts/factory-commands). Run gets
+each one's code, a `FactoryCommand`, by command id, and serves
+`factory.command` and `factory.command.cancel` for them:
+`MaxConcurrentCommands` tasks at once (4 by default; `busy` past them,
+while draining and while stopping), each accepted at once and run in the
+background.
+
+```go
+err := factory.Run(ctx, factory.Config{
+	Config: module.Config{AMQPURL: amqpURL, Identity: id},
+	Build: &schema, Builder: builder, CoreURL: "http://logos-core:8080",
+	FactoryCommands: map[string]factory.FactoryCommand{"whois": whois{}},
+})
+```
+
+`Run` gets the task (`CommandTask`: the command's args, the session and its
+build, the files and credentials the args name) and a context that ends when
+the task is stopped, when core no longer waits for it, or when the factory
+stops. What it writes to `Out` goes to core as it is written (an empty report
+every minute while it prints nothing). It returns a `CommandResult` (`OK`,
+`Err`, `Exit`, `Data`, `Files`), or an error, which fails the task, as a
+panic does. A result core would refuse fails the task instead, saying why;
+data past 16 KiB is put as a file for the task.
+
+`CommandTask` reads what a param's arg names (`File`, `Credential`,
+`CredentialList`), fetches the task's files and its build's (`ReadFile`,
+`Download`, `Artifact`), reads the build's request (`BuildRequest`) and puts
+a file for the task (`PutFile`). For tests, `factorytest.Command` runs one
+task as Run would, its links on a `factorytest.Store` (`BuildArtifact`
+serves a build's artifact), filling in a session and its build (`Session`,
+`BuildOf`) when the call has none.
+
 ## Development
 
 ```bash

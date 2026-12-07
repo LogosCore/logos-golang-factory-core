@@ -119,6 +119,10 @@ type Config struct {
 	module.Config
 	// Build is the build schema declared at registration. Required.
 	Build *protocol.BuildSchema
+	// Dev registers a development instance (protocol.RegisterFieldDev):
+	// core offers it only the builds pinned to it, and runs on it only the
+	// factory and composite commands of those builds' sessions.
+	Dev bool
 	// Builder builds the minions. Required.
 	Builder Builder
 	// MaxConcurrentBuilds is how many builds run at once; a factory.build
@@ -307,7 +311,11 @@ func Run(ctx context.Context, cfg Config) error {
 		m.close(grace)
 		wg.Wait()
 	}
-	mc.Options = append([]lifecycle.Option{lifecycle.WithRegisterField(protocol.RegisterFieldBuild, *cfg.Build)}, cfg.Options...)
+	opts := []lifecycle.Option{lifecycle.WithRegisterField(protocol.RegisterFieldBuild, *cfg.Build)}
+	if cfg.Dev {
+		opts = append(opts, lifecycle.WithRegisterField(protocol.RegisterFieldDev, true))
+	}
+	mc.Options = append(opts, cfg.Options...)
 	if err := manage(&mc, m); err != nil {
 		closeAll(0)
 		return fmt.Errorf("factory: %w", err)

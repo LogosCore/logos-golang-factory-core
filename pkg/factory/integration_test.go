@@ -51,6 +51,7 @@ func TestIntegrationBuildOverAMQP(t *testing.T) {
 				Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 			},
 			Build:   &schema,
+			Dev:     true,
 			CoreURL: st.URL,
 			Builder: BuilderFunc(func(ctx context.Context, job *Job) (Result, error) {
 				job.Step("build", "writing the minion")
@@ -69,10 +70,11 @@ func TestIntegrationBuildOverAMQP(t *testing.T) {
 		RPCQueue   string                       `json:"rpc_queue"`
 		Build      protocol.BuildSchema         `json:"build"`
 		Management *protocol.ManagementManifest `json:"management"`
+		Dev        bool                         `json:"dev"`
 	}
 	core.await(t, "the register", core.registers, &reg)
 	if reg.ModuleType != ModuleType || reg.RPCQueue != RPCQueue(instance) || protocol.ValidateBuildSchema(reg.Build) != nil ||
-		reg.Build.Targets[0].ID != "dummy" {
+		reg.Build.Targets[0].ID != "dummy" || !reg.Dev {
 		t.Fatalf("register %+v", reg)
 	}
 	// A factory without management of its own still has the builds section.

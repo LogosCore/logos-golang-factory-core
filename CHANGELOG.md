@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.0
+
+- **Development instances** (docs: contracts/minion-build, Choosing an
+  instance). `Config.Dev` registers the factory as a development instance
+  (the register field `dev`): core offers it only the builds pinned to it,
+  and runs on it only the factory commands and composite commands of those
+  builds' sessions.
+- Requires `logos-golang-protocol` v0.76.0.
+
 ## v0.7.0
 
 - **Factory commands** (docs: contracts/factory-commands). A factory gives

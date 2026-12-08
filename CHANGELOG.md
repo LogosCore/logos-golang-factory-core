@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0
+
+- **The link secret.** The factory link sends `Logos-Link-Secret`
+  (module-core's `lifecycle.LinkSecret`) at each dial; `factorytest.Core`
+  gives its instance a secret and takes the link only with it.
+- Requires `logos-golang-protocol` v0.78.0 and `logos-golang-module-core`
+  v0.5.0.
+
 ## v0.8.2
 
 - Requires `logos-golang-protocol` v0.77.1 and `logos-golang-module-core`

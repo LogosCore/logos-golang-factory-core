@@ -24,6 +24,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/logoscore/logos-golang-module-core/pkg/coretls"
+	"github.com/logoscore/logos-golang-module-core/pkg/lifecycle"
 	"github.com/logoscore/logos-golang-protocol/protocol"
 )
 
@@ -289,6 +290,9 @@ func Run(ctx context.Context, o Options) error {
 func runOnce(ctx context.Context, u string, o Options, log *slog.Logger) error {
 	h := http.Header{}
 	h.Set(protocol.HeaderFactoryInstance, o.Instance)
+	// The secret of the instance's latest registration: read at each dial,
+	// so a link opened after a register again carries the new one.
+	h.Set(protocol.HeaderLinkSecret, lifecycle.LinkSecret(o.Instance))
 	hc := o.HTTPClient
 	if hc == nil {
 		// The process's client for core: its TLS trust from the

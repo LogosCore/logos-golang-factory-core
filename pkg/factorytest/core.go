@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/logoscore/logos-golang-module-core/pkg/lifecycle"
 	"github.com/logoscore/logos-golang-protocol/protocol"
 )
 
@@ -22,8 +23,10 @@ import (
 type Core struct {
 	srv      *httptest.Server
 	instance string
-	next     atomic.Uint64
-	refuse   atomic.Bool
+	// secret is the instance's link secret, as core gave it.
+	secret string
+	next   atomic.Uint64
+	refuse atomic.Bool
 
 	mu      sync.Mutex
 	ws      *websocket.Conn
@@ -37,6 +40,11 @@ type Core struct {
 func NewCore(t testing.TB, instance string) *Core {
 	t.Helper()
 	c := &Core{instance: instance, up: make(chan struct{}), waiting: map[uint64]chan protocol.FactoryAnswerFrame{}}
+	// As core gives a registered instance its link secret, and takes its
+	// link only with it.
+	c.secret = protocol.NewID()
+	lifecycle.SetLinkSecret(instance, c.secret)
+	t.Cleanup(func() { lifecycle.SetLinkSecret(instance, "") })
 	c.srv = httptest.NewServer(http.HandlerFunc(c.serve))
 	t.Cleanup(func() {
 		c.Drop()
@@ -91,7 +99,8 @@ func (c *Core) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Header.Get(protocol.HeaderFactoryInstance) == "":
 		http.Error(w, "no instance", http.StatusBadRequest)
 		return
-	case c.refuse.Load() || r.Header.Get(protocol.HeaderFactoryInstance) != c.instance:
+	case c.refuse.Load() || r.Header.Get(protocol.HeaderFactoryInstance) != c.instance ||
+		r.Header.Get(protocol.HeaderLinkSecret) != c.secret:
 		http.Error(w, "factory not registered", http.StatusForbidden)
 		return
 	}

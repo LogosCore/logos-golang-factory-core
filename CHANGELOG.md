@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1
+
+- Requires `logos-golang-protocol` v0.77.0 (media frames in parts) and
+  `logos-golang-module-core` v0.4.1. No change of its own.
+
 ## v0.8.0
 
 - **Development instances** (docs: contracts/minion-build, Choosing an

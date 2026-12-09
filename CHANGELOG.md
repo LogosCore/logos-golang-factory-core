@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.1
+
+- Requires `logos-golang-protocol` v0.79.0 and `logos-golang-module-core`
+  v0.5.1. No change of its own.
+
 ## v0.9.0
 
 - **The link secret.** The factory link sends `Logos-Link-Secret`

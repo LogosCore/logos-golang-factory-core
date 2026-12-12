@@ -240,6 +240,86 @@ func Compose(t testing.TB, code factory.Composer, store *Store, call protocol.Co
 	return factory.ComposeOnce(ctx, code, call, store.srv.Client())
 }
 
+// Preprocess answers call with code, as factory.Run answers a
+// factory.preprocess (factory.PreprocessOnce). It fills in missing IDs,
+// deadline, upload URL, target, platform and os from schema when omitted.
+func Preprocess(t testing.TB, schema protocol.BuildSchema, code factory.Preprocessor, store *Store,
+	call protocol.PreprocessRequest) (protocol.PreprocessReply, error) {
+	t.Helper()
+	if store == nil {
+		store = NewStore(t)
+	}
+	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+		if *id == "" {
+			*id = protocol.NewID()
+		}
+	}
+	if call.Deadline.IsZero() {
+		call.Deadline = time.Now().Add(time.Minute)
+	}
+	if call.UploadURL == "" {
+		call.UploadURL = store.UploadURL(call.TaskID)
+	}
+	if call.Target == "" && len(schema.Targets) > 0 {
+		call.Target = schema.Targets[0].ID
+	}
+	if call.Platform == "" {
+		call.Platform = "any/any"
+		if len(schema.Targets) > 0 && len(schema.Targets[0].Platforms) > 0 {
+			call.Platform = schema.Targets[0].Platforms[0]
+		}
+	}
+	if call.OS == "" {
+		call.OS = "linux"
+	}
+	if err := call.Validate(); err != nil {
+		t.Fatalf("not a call core sends: %v", err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), call.Deadline)
+	defer cancel()
+	return factory.PreprocessOnce(ctx, schema, code, call, store.srv.Client())
+}
+
+// Postprocess answers call with code, as factory.Run answers a
+// factory.postprocess (factory.PostprocessOnce). It fills in missing IDs,
+// deadline, upload URL, target, platform and os from schema when omitted.
+func Postprocess(t testing.TB, schema protocol.BuildSchema, code factory.Postprocessor, store *Store,
+	call protocol.PostprocessRequest) (protocol.PostprocessReply, error) {
+	t.Helper()
+	if store == nil {
+		store = NewStore(t)
+	}
+	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+		if *id == "" {
+			*id = protocol.NewID()
+		}
+	}
+	if call.Deadline.IsZero() {
+		call.Deadline = time.Now().Add(time.Minute)
+	}
+	if call.UploadURL == "" {
+		call.UploadURL = store.UploadURL(call.TaskID)
+	}
+	if call.Target == "" && len(schema.Targets) > 0 {
+		call.Target = schema.Targets[0].ID
+	}
+	if call.Platform == "" {
+		call.Platform = "any/any"
+		if len(schema.Targets) > 0 && len(schema.Targets[0].Platforms) > 0 {
+			call.Platform = schema.Targets[0].Platforms[0]
+		}
+	}
+	if call.OS == "" {
+		call.OS = "linux"
+	}
+	if err := call.Validate(); err != nil {
+		t.Fatalf("not a call core sends: %v", err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), call.Deadline)
+	defer cancel()
+	return factory.PostprocessOnce(ctx, schema, code, call, store.srv.Client())
+}
+
 // BuildArtifact serves content as a session's build's artifact, as a factory
 // command's call names it (protocol.BuildRecord.Artifact).
 func (s *Store) BuildArtifact(filename, mediaType string, content []byte) *protocol.BuildRecordArtifact {

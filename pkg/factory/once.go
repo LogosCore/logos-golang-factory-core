@@ -95,6 +95,52 @@ func ComposeOnce(ctx context.Context, code Composer, req protocol.ComposeRequest
 	return rep.(protocol.Decision), nil
 }
 
+// PreprocessOnce answers one factory.preprocess call in process, without core
+// or a broker, the way Run serves it.
+func PreprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Preprocessor, req protocol.PreprocessRequest,
+	hc *http.Client) (protocol.PreprocessReply, error) {
+	if err := protocol.ValidateBuildSchema(schema); err != nil {
+		return protocol.PreprocessReply{}, fmt.Errorf("invalid build schema: %w", err)
+	}
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	r := newProcessRunner(schema, map[string]Preprocessor{req.Command: code}, nil, transfers{http: hc},
+		make(chan struct{}, 1), context.Background(), func() *slog.Logger { return slog.New(slog.DiscardHandler) })
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return protocol.PreprocessReply{}, err
+	}
+	rep, err := r.handlePreprocess(ctx, raw)
+	if err != nil {
+		return protocol.PreprocessReply{}, err
+	}
+	return rep.(protocol.PreprocessReply), nil
+}
+
+// PostprocessOnce answers one factory.postprocess call in process, without
+// core or a broker, the way Run serves it.
+func PostprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Postprocessor, req protocol.PostprocessRequest,
+	hc *http.Client) (protocol.PostprocessReply, error) {
+	if err := protocol.ValidateBuildSchema(schema); err != nil {
+		return protocol.PostprocessReply{}, fmt.Errorf("invalid build schema: %w", err)
+	}
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	r := newProcessRunner(schema, nil, map[string]Postprocessor{req.Command: code}, transfers{http: hc},
+		make(chan struct{}, 1), context.Background(), func() *slog.Logger { return slog.New(slog.DiscardHandler) })
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return protocol.PostprocessReply{}, err
+	}
+	rep, err := r.handlePostprocess(ctx, raw)
+	if err != nil {
+		return protocol.PostprocessReply{}, err
+	}
+	return rep.(protocol.PostprocessReply), nil
+}
+
 // CommandOutcome is what core would see of a factory command's task
 // CommandOnce ran: what its output reports carried, in order, and its result.
 type CommandOutcome struct {

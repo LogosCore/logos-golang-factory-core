@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -102,7 +103,48 @@ type CommandResult struct {
 type CommandTask struct {
 	protocol.FactoryCommandRequest
 	transfers
-	out *commandOut
+	out   *commandOut
+	token *tokenHolder
+}
+
+// HasScope reports whether the task token grants scope.
+func (t *CommandTask) HasScope(scope string) bool { return hasAPIScope(t.APIScopes, scope) }
+
+// CurrentAPIToken returns the task's current api_token (updated when output
+// reports refresh it).
+func (t *CommandTask) CurrentAPIToken() string {
+	if t.token != nil {
+		return t.token.get()
+	}
+	return t.APIToken
+}
+
+// DoAPI sends an authenticated HTTP request to core using the task's api_token.
+func (t *CommandTask) DoAPI(ctx context.Context, method, path string, body io.Reader, contentType string, idempotencyKey ...string) (*http.Response, error) {
+	return t.callAPI(ctx, t.CurrentAPIToken(), method, path, body, contentType, idempotencyKey...)
+}
+
+// GraphQL runs a GraphQL query or mutation against core using the task's api_token.
+func (t *CommandTask) GraphQL(ctx context.Context, query string, variables map[string]any, out any, idempotencyKey ...string) error {
+	return t.callGraphQL(ctx, t.CurrentAPIToken(), query, variables, out, idempotencyKey...)
+}
+
+// SessionRecord returns the inline Session if present, or fetches it from core
+// (requires session:read).
+func (t *CommandTask) SessionRecord(ctx context.Context) (protocol.SessionRecord, error) {
+	if t.Session.SessionID != "" {
+		return t.Session, nil
+	}
+	return t.fetchSessionRecord(ctx, t.TaskID, t.CurrentAPIToken())
+}
+
+// BuildRecord returns the inline Build if present, or fetches it from core
+// (requires build:read).
+func (t *CommandTask) BuildRecord(ctx context.Context) (protocol.BuildRecord, error) {
+	if t.Build.BuildID != "" {
+		return t.Build, nil
+	}
+	return t.fetchBuildRecord(ctx, t.TaskID, t.CurrentAPIToken())
 }
 
 // Out is the task's output: core gets it as it is written, in reports of
@@ -218,6 +260,7 @@ type commandTask struct {
 	ended      time.Time
 	result     *protocol.FactoryCommandResult // set when finished
 	delivering bool
+	token      *tokenHolder
 }
 
 // commandRunner runs factory commands' tasks: it serves factory.command and
@@ -296,13 +339,13 @@ func (r *commandRunner) handleCommand(_ context.Context, payload json.RawMessage
 		return nil, coreerrors.New(protocol.CodeBusy, busy)
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
-	t := &commandTask{id: req.TaskID, state: running, cancel: cancel}
+	t := &commandTask{id: req.TaskID, state: running, cancel: cancel, token: newTokenHolder(req.APIToken)}
 	r.tasks[t.id] = t
 	r.running++
 	r.wg.Add(1)
 	go r.run(ctx, t, req, r.code[req.Command])
 	r.logger().Info("factory: a factory command's task accepted", "task_id", t.id, "command", req.Command,
-		"session", req.Session.Number)
+		"session", req.Session.Number, "session_id", req.SessionID)
 	return accepted, nil
 }
 
@@ -337,7 +380,7 @@ func (r *commandRunner) run(ctx context.Context, t *commandTask, req protocol.Fa
 	defer r.wg.Done()
 	defer t.cancel()
 	started := r.now()
-	task := &CommandTask{FactoryCommandRequest: req, transfers: r.t, out: newCommandOut()}
+	task := &CommandTask{FactoryCommandRequest: req, transfers: r.t, out: newCommandOut(), token: t.token}
 	octx, ostop := context.WithCancel(r.dctx)
 	sent := make(chan struct{})
 	r.wg.Add(1)
@@ -507,11 +550,15 @@ func (r *commandRunner) sendReport(ctx context.Context, t *commandTask, o protoc
 			return false
 		}
 		cctx, cancel := context.WithTimeout(ctx, progressTimeout)
-		err := r.core.Call(cctx, protocol.TypeFactoryCommandOutput, o, nil)
+		var outReply protocol.FactoryCommandOutputReply
+		err := r.core.Call(cctx, protocol.TypeFactoryCommandOutput, o, &outReply)
 		cancel()
 		var refused *coreerrors.Error
 		switch {
 		case err == nil:
+			if outReply.APIToken != "" {
+				t.token.set(outReply.APIToken)
+			}
 			return true
 		case errors.As(err, &refused) && refused.Code == protocol.CodeNotFound:
 			r.stopTask(t, "core no longer waits for the factory command's task; stopping it")

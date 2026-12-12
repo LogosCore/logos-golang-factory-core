@@ -116,6 +116,29 @@ func (c ComposeCall) ReadCtx(v any) error {
 	return nil
 }
 
+// HasScope reports whether the task token grants scope.
+func (c ComposeCall) HasScope(scope string) bool { return hasAPIScope(c.APIScopes, scope) }
+
+// DoAPI sends an authenticated HTTP request to core using the task's api_token.
+func (c ComposeCall) DoAPI(ctx context.Context, method, path string, body io.Reader, contentType string, idempotencyKey ...string) (*http.Response, error) {
+	return c.callAPI(ctx, c.APIToken, method, path, body, contentType, idempotencyKey...)
+}
+
+// GraphQL runs a GraphQL query or mutation against core using the task's api_token.
+func (c ComposeCall) GraphQL(ctx context.Context, query string, variables map[string]any, out any, idempotencyKey ...string) error {
+	return c.callGraphQL(ctx, c.APIToken, query, variables, out, idempotencyKey...)
+}
+
+// SessionRecord fetches the task's session record (requires session:read).
+func (c ComposeCall) SessionRecord(ctx context.Context) (protocol.SessionRecord, error) {
+	return c.fetchSessionRecord(ctx, c.TaskID, c.APIToken)
+}
+
+// BuildRecord fetches the session's build record or deleted-build snapshot (requires build:read).
+func (c ComposeCall) BuildRecord(ctx context.Context) (protocol.BuildRecord, error) {
+	return c.fetchBuildRecord(ctx, c.TaskID, c.APIToken)
+}
+
 // Data is what e returned, as JSON, as core gives it to the web app: inline,
 // or fetched from core when it came by link (data_url). nil when it
 // returned none.

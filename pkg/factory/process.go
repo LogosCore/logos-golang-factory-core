@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"time"
 
@@ -139,6 +140,29 @@ func (c PreprocessCall) PutFile(ctx context.Context, name, mediaType string, bod
 	return c.putTaskFile(ctx, c.UploadURL, name, mediaType, body)
 }
 
+// HasScope reports whether the task token grants scope.
+func (c PreprocessCall) HasScope(scope string) bool { return hasAPIScope(c.APIScopes, scope) }
+
+// DoAPI sends an authenticated HTTP request to core using the task's api_token.
+func (c PreprocessCall) DoAPI(ctx context.Context, method, path string, body io.Reader, contentType string, idempotencyKey ...string) (*http.Response, error) {
+	return c.callAPI(ctx, c.APIToken, method, path, body, contentType, idempotencyKey...)
+}
+
+// GraphQL runs a GraphQL query or mutation against core using the task's api_token.
+func (c PreprocessCall) GraphQL(ctx context.Context, query string, variables map[string]any, out any, idempotencyKey ...string) error {
+	return c.callGraphQL(ctx, c.APIToken, query, variables, out, idempotencyKey...)
+}
+
+// SessionRecord fetches the task's session record (requires session:read).
+func (c PreprocessCall) SessionRecord(ctx context.Context) (protocol.SessionRecord, error) {
+	return c.fetchSessionRecord(ctx, c.TaskID, c.APIToken)
+}
+
+// BuildRecord fetches the session's build record or deleted-build snapshot (requires build:read).
+func (c PreprocessCall) BuildRecord(ctx context.Context) (protocol.BuildRecord, error) {
+	return c.fetchBuildRecord(ctx, c.TaskID, c.APIToken)
+}
+
 // PreprocessResult is a Preprocessor's answer: wire args for the minion and
 // optional ctx bytes kept in core for Postprocess.
 type PreprocessResult struct {
@@ -240,6 +264,29 @@ func (c PostprocessCall) Download(ctx context.Context, f protocol.BuildFile, pat
 // PostprocessResult.WithFiles.
 func (c PostprocessCall) PutFile(ctx context.Context, name, mediaType string, body io.Reader) (protocol.BuildFile, error) {
 	return c.putTaskFile(ctx, c.UploadURL, name, mediaType, body)
+}
+
+// HasScope reports whether the task token grants scope.
+func (c PostprocessCall) HasScope(scope string) bool { return hasAPIScope(c.APIScopes, scope) }
+
+// DoAPI sends an authenticated HTTP request to core using the task's api_token.
+func (c PostprocessCall) DoAPI(ctx context.Context, method, path string, body io.Reader, contentType string, idempotencyKey ...string) (*http.Response, error) {
+	return c.callAPI(ctx, c.APIToken, method, path, body, contentType, idempotencyKey...)
+}
+
+// GraphQL runs a GraphQL query or mutation against core using the task's api_token.
+func (c PostprocessCall) GraphQL(ctx context.Context, query string, variables map[string]any, out any, idempotencyKey ...string) error {
+	return c.callGraphQL(ctx, c.APIToken, query, variables, out, idempotencyKey...)
+}
+
+// SessionRecord fetches the task's session record (requires session:read).
+func (c PostprocessCall) SessionRecord(ctx context.Context) (protocol.SessionRecord, error) {
+	return c.fetchSessionRecord(ctx, c.TaskID, c.APIToken)
+}
+
+// BuildRecord fetches the session's build record or deleted-build snapshot (requires build:read).
+func (c PostprocessCall) BuildRecord(ctx context.Context) (protocol.BuildRecord, error) {
+	return c.fetchBuildRecord(ctx, c.TaskID, c.APIToken)
 }
 
 // PostprocessResult is a Postprocessor's answer. Any field not set or cleared

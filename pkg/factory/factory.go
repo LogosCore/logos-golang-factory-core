@@ -90,6 +90,17 @@ type Result struct {
 	// Warnings are shown with the build, e.g. "debug build: strings are not
 	// obfuscated".
 	Warnings []string
+	// Traits are build-time capability or ABI traits to record on the
+	// artifact (e.g. protocol.TraitSigned, protocol.TraitDebug). Each must be
+	// declared in the target's Traits or OptionalTraits; factory-core merges
+	// them with the target's static Traits in declaration order.
+	Traits []string
+	// Metadata are schema-declared structured output values for the artifact
+	// (BuildSchema.Metadata and BuildTarget.Metadata), validated against
+	// schema.PlatformMetadata(target, platform) before factory.build.result
+	// is sent. Never write secret metadata values to logs, progress messages
+	// or Job.Log.
+	Metadata map[string]any
 }
 
 // Failure is a build error with a code of the factory's own, such as

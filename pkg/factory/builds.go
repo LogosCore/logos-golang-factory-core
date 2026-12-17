@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -303,7 +304,23 @@ func (m *manager) result(ctx context.Context, job *Job, res Result, err error) p
 	case err == nil && artifact == nil:
 		err = Fail(CodeNoArtifact, "the builder returned without uploading an artifact")
 	case err == nil:
-		r.Status, r.Artifact, r.Warnings = protocol.BuildSucceeded, artifact, res.Warnings
+		art := *artifact
+		art.Format = job.Target.Format
+		art.Platform = job.Request.Platform
+		art.Traits = res.Traits
+		if len(res.Metadata) > 0 {
+			art.Metadata = maps.Clone(res.Metadata)
+		}
+		if verr := protocol.ValidateBuildArtifact(m.schema, job.Request.Target, job.Request.Platform, art); verr != nil {
+			return protocol.BuildResult{BuildID: r.BuildID, Status: protocol.BuildFailed, Log: r.Log,
+				Error: &protocol.BuildError{Code: CodeInvalidResult, Message: clip(verr.Error())}}
+		}
+		if traits := m.schema.ResolveArtifactTraits(job.Target, res.Traits); len(traits) > 0 {
+			art.Traits = traits
+		} else {
+			art.Traits = nil
+		}
+		r.Status, r.Artifact, r.Warnings = protocol.BuildSucceeded, &art, res.Warnings
 	}
 	if err != nil {
 		code, msg := CodeBuildFailed, err.Error()

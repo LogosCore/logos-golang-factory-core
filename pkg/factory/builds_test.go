@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -312,8 +313,9 @@ func TestBuildSucceeds(t *testing.T) {
 	waitFor(t, "the result", func() bool { return core.resultCount() == 1 })
 	results, _, _ := core.snapshot()
 	r := results[0]
-	want := protocol.BuildArtifact{Filename: "minion.json", Size: 15, SHA256: sha(`{"minion":true}`), MediaType: "application/json"}
-	if r.Status != protocol.BuildSucceeded || r.Artifact == nil || *r.Artifact != want ||
+	want := protocol.BuildArtifact{Filename: "minion.json", Size: 15, SHA256: sha(`{"minion":true}`), MediaType: "application/json",
+		Format: "json", Platform: "any/any"}
+	if r.Status != protocol.BuildSucceeded || r.Artifact == nil || !reflect.DeepEqual(*r.Artifact, want) ||
 		len(r.Warnings) != 1 || r.Log != "greeting hi\n" {
 		t.Fatalf("result %+v (artifact %+v)", r, r.Artifact)
 	}

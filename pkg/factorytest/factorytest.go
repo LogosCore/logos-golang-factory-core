@@ -147,6 +147,39 @@ func (s *Store) File(id, name, mediaType string, content []byte) protocol.BuildF
 		MediaType: mediaType, URL: s.srv.URL + path}
 }
 
+// InputArtifact stores content and returns in populated as a build request
+// carries it in Request.InputArtifacts (filling BuildID, Factory, Target,
+// Filename, Format, Platform, Size, SHA256 and URL when omitted).
+func (s *Store) InputArtifact(in protocol.BuildInputArtifact, content []byte) protocol.BuildInputArtifact {
+	if in.BuildID == "" {
+		in.BuildID = protocol.NewID()
+	}
+	if in.Factory == "" {
+		in.Factory = "factory"
+	}
+	if in.Target == "" {
+		in.Target = "target"
+	}
+	if in.Filename == "" {
+		in.Filename = "input.bin"
+	}
+	if in.Format == "" {
+		in.Format = protocol.FormatBin
+	}
+	if in.Platform == "" {
+		in.Platform = "any/any"
+	}
+	path := "/inputs/" + in.BuildID
+	s.mu.Lock()
+	s.files[path] = content
+	s.mu.Unlock()
+	sum := sha256.Sum256(content)
+	in.Size = int64(len(content))
+	in.SHA256 = hex.EncodeToString(sum[:])
+	in.URL = s.srv.URL + path
+	return in
+}
+
 // Artifact returns what a build uploaded.
 func (s *Store) Artifact(buildID string) ([]byte, bool) {
 	s.mu.Lock()
@@ -174,6 +207,15 @@ func Run(t testing.TB, schema protocol.BuildSchema, builder factory.Builder, sto
 	t.Helper()
 	if req.BuildID == "" {
 		req.BuildID = protocol.NewID()
+	}
+	if req.Platform == "" {
+		if tgt, ok := schema.Target(req.Target); ok && tgt.PlatformFrom != "" {
+			if ids := req.Inputs[tgt.PlatformFrom]; len(ids) == 1 {
+				if in, ok := req.InputArtifacts[ids[0]]; ok {
+					req.Platform = in.Platform
+				}
+			}
+		}
 	}
 	if req.Artifact.UploadURL == "" {
 		req.Artifact.UploadURL = store.srv.URL + "/artifacts/" + req.BuildID

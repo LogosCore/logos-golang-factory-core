@@ -213,3 +213,45 @@ func TestComposeRefusal(t *testing.T) {
 		t.Fatalf("err = %v, want %s", err, factory.CodeInvalidDecision)
 	}
 }
+
+func TestBundleInputArtifactHelper(t *testing.T) {
+	st := NewStore(t)
+	schema := protocol.BuildSchema{
+		SchemaVersion: protocol.BuildSchemaV3,
+		Version:       1,
+		Targets: []protocol.BuildTarget{{
+			ID:           "loader",
+			Kind:         protocol.BuildKindBundle,
+			Format:       protocol.FormatEXE,
+			Platforms:    []string{"windows/amd64"},
+			PlatformFrom: "payload",
+			Inputs: []protocol.BuildInput{{
+				Key:      "payload",
+				Required: true,
+				Accepts:  &protocol.ArtifactAccepts{Formats: []string{protocol.FormatBin}},
+			}},
+		}},
+	}
+	in := st.InputArtifact(protocol.BuildInputArtifact{Platform: "windows/amd64"}, []byte("PIC"))
+	b := factory.BuilderFunc(func(ctx context.Context, job *factory.Job) (factory.Result, error) {
+		got, ok := job.Input("payload")
+		if !ok {
+			return factory.Result{}, factory.Fail("no_input", "missing")
+		}
+		raw, err := job.ReadInput(ctx, got)
+		if err != nil {
+			return factory.Result{}, err
+		}
+		return factory.Result{}, job.UploadArtifact(ctx, "out.exe", "", strings.NewReader("EXE:"+string(raw)))
+	})
+	res, out := Build(t, schema, b, st, protocol.BuildRequest{
+		Target:         "loader",
+		SchemaVersion:  1,
+		Values:         map[string]any{},
+		Inputs:         map[string][]string{"payload": {in.BuildID}},
+		InputArtifacts: map[string]protocol.BuildInputArtifact{in.BuildID: in},
+	})
+	if res.Status != protocol.BuildSucceeded || string(out) != "EXE:PIC" {
+		t.Fatalf("result=%+v out=%q", res, out)
+	}
+}

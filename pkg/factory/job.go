@@ -140,6 +140,67 @@ func (j *Job) Download(ctx context.Context, f protocol.BuildFile, path string) e
 	return j.download(ctx, f, path)
 }
 
+// MaxInMemoryInputBytes bounds Job.ReadInput so builders do not load large
+// artifacts into memory by accident; larger inputs stream to disk with
+// Job.DownloadInput.
+const MaxInMemoryInputBytes int64 = 64 << 20
+
+// Input returns the first source build artifact bound to input slot key (for a
+// single-build slot, its one input), resolved from Request.Inputs and
+// Request.InputArtifacts.
+func (j *Job) Input(key string) (protocol.BuildInputArtifact, bool) {
+	ids := j.Request.Inputs[key]
+	if len(ids) == 0 {
+		return protocol.BuildInputArtifact{}, false
+	}
+	in, ok := j.Request.InputArtifacts[ids[0]]
+	return in, ok
+}
+
+// Inputs returns all source build artifacts bound to input slot key, in the
+// request's order, resolved from Request.Inputs and Request.InputArtifacts.
+func (j *Job) Inputs(key string) []protocol.BuildInputArtifact {
+	ids := j.Request.Inputs[key]
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]protocol.BuildInputArtifact, 0, len(ids))
+	for _, id := range ids {
+		if in, ok := j.Request.InputArtifacts[id]; ok {
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
+// ReadInput downloads in into memory (up to MaxInMemoryInputBytes) and checks
+// its size and SHA-256. Use DownloadInput to stream larger input artifacts to
+// disk.
+func (j *Job) ReadInput(ctx context.Context, in protocol.BuildInputArtifact) ([]byte, error) {
+	if in.Size > MaxInMemoryInputBytes {
+		return nil, fmt.Errorf("download %s: %d bytes exceeds %d byte ReadInput limit; use DownloadInput",
+			in.Filename, in.Size, MaxInMemoryInputBytes)
+	}
+	return j.readFile(ctx, inputAsBuildFile(in))
+}
+
+// DownloadInput streams in to path, checking its size and SHA-256. Nothing is
+// left at path when it fails.
+func (j *Job) DownloadInput(ctx context.Context, in protocol.BuildInputArtifact, path string) error {
+	return j.download(ctx, inputAsBuildFile(in), path)
+}
+
+func inputAsBuildFile(in protocol.BuildInputArtifact) protocol.BuildFile {
+	return protocol.BuildFile{
+		ID:        in.BuildID,
+		Name:      in.Filename,
+		Size:      in.Size,
+		SHA256:    in.SHA256,
+		MediaType: in.MediaType,
+		URL:       in.URL,
+	}
+}
+
 // UploadArtifact uploads the build's artifact and records it for the result.
 // It reads body to the end, spooling it to a temporary file so that the
 // upload has a known length, refuses an artifact larger than the request's

@@ -180,6 +180,32 @@ func (s *Store) InputArtifact(in protocol.BuildInputArtifact, content []byte) pr
 	return in
 }
 
+// InputFile stores content and returns in populated as a user-provided
+// BuildFile input in Request.InputArtifacts (setting Source: "file", and
+// filling FileID, Filename, Platform, Size, SHA256 and URL when omitted).
+func (s *Store) InputFile(in protocol.BuildInputArtifact, content []byte) protocol.BuildInputArtifact {
+	in.Source = protocol.BuildInputSourceFile
+	in.BuildID = ""
+	if in.FileID == "" {
+		in.FileID = protocol.NewID()
+	}
+	if in.Filename == "" {
+		in.Filename = "input.bin"
+	}
+	if in.Platform == "" {
+		in.Platform = "any/any"
+	}
+	path := "/input-files/" + in.FileID
+	s.mu.Lock()
+	s.files[path] = content
+	s.mu.Unlock()
+	sum := sha256.Sum256(content)
+	in.Size = int64(len(content))
+	in.SHA256 = hex.EncodeToString(sum[:])
+	in.URL = s.srv.URL + path
+	return in
+}
+
 // Artifact returns what a build uploaded.
 func (s *Store) Artifact(buildID string) ([]byte, bool) {
 	s.mu.Lock()

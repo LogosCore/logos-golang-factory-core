@@ -151,6 +151,8 @@ func (s *Store) File(id, name, mediaType string, content []byte) protocol.BuildF
 // carries it in Request.InputArtifacts (filling BuildID, Factory, Target,
 // Filename, Format, Platform, Size, SHA256 and URL when omitted).
 func (s *Store) InputArtifact(in protocol.BuildInputArtifact, content []byte) protocol.BuildInputArtifact {
+	in.Source = ""
+	in.FileID = ""
 	if in.BuildID == "" {
 		in.BuildID = protocol.NewID()
 	}
@@ -235,11 +237,15 @@ func Run(t testing.TB, schema protocol.BuildSchema, builder factory.Builder, sto
 		req.BuildID = protocol.NewID()
 	}
 	if req.Platform == "" {
-		if tgt, ok := schema.Target(req.Target); ok && tgt.PlatformFrom != "" {
-			if ids := req.Inputs[tgt.PlatformFrom]; len(ids) == 1 {
-				if in, ok := req.InputArtifacts[ids[0]]; ok {
-					req.Platform = in.Platform
+		if tgt, ok := schema.Target(req.Target); ok {
+			if tgt.PlatformFrom != "" {
+				if ids := req.Inputs[tgt.PlatformFrom]; len(ids) == 1 {
+					if in, ok := req.InputArtifacts[ids[0]]; ok {
+						req.Platform = in.Platform
+					}
 				}
+			} else if len(tgt.Platforms) == 1 {
+				req.Platform = tgt.Platforms[0]
 			}
 		}
 	}
@@ -401,7 +407,16 @@ func (s *Store) BuildArtifact(filename, mediaType string, content []byte) *proto
 // and arch, its build a new one's. Fields a test needs can be set on it.
 func Session(schema protocol.BuildSchema) protocol.SessionRecord {
 	target, platform := "", "any/any"
-	if len(schema.Targets) > 0 {
+	for _, t := range schema.Targets {
+		if !t.IsBundle() {
+			target = t.ID
+			if len(t.Platforms) > 0 {
+				platform = t.Platforms[0]
+			}
+			break
+		}
+	}
+	if target == "" && len(schema.Targets) > 0 {
 		target = schema.Targets[0].ID
 		if len(schema.Targets[0].Platforms) > 0 {
 			platform = schema.Targets[0].Platforms[0]

@@ -76,7 +76,9 @@ func (t transfers) fetch(ctx context.Context, f protocol.BuildFile, w io.Writer)
 // readFile downloads a small file into memory, checked.
 func (t transfers) readFile(ctx context.Context, f protocol.BuildFile) ([]byte, error) {
 	var buf bytes.Buffer
-	buf.Grow(int(min(f.Size, 1<<20)))
+	if f.Size > 0 {
+		buf.Grow(int(min(f.Size, 1<<20)))
+	}
 	if err := t.fetch(ctx, f, &buf); err != nil {
 		return nil, err
 	}

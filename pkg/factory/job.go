@@ -128,9 +128,14 @@ func (j *Job) File(key string) (protocol.BuildFile, bool) {
 	return f, ok
 }
 
-// ReadFile downloads f and checks its size and SHA-256. It is for small files
-// such as icons; Download saves large ones to disk.
+// ReadFile downloads f (up to MaxInMemoryInputBytes) and checks its size and
+// SHA-256. It is for small files such as icons; Download saves large ones to
+// disk.
 func (j *Job) ReadFile(ctx context.Context, f protocol.BuildFile) ([]byte, error) {
+	if f.Size > MaxInMemoryInputBytes {
+		return nil, fmt.Errorf("download %s: %d bytes exceeds %d byte ReadFile limit; use Download",
+			f.Name, f.Size, MaxInMemoryInputBytes)
+	}
 	return j.readFile(ctx, f)
 }
 
@@ -192,7 +197,7 @@ func (j *Job) DownloadInput(ctx context.Context, in protocol.BuildInputArtifact,
 
 func inputAsBuildFile(in protocol.BuildInputArtifact) protocol.BuildFile {
 	return protocol.BuildFile{
-		ID:        in.BuildID,
+		ID:        in.ID(),
 		Name:      in.Filename,
 		Size:      in.Size,
 		SHA256:    in.SHA256,

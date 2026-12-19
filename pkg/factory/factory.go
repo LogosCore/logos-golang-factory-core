@@ -170,9 +170,14 @@ type Config struct {
 	// id (compose.go): one for each composite command of Build, and for no
 	// other id. Run serves factory.compose for them.
 	Composers map[string]Composer
-	// MaxConcurrentDecisions is how many factory.compose, factory.preprocess
-	// and factory.postprocess calls are answered at once; one past it is
-	// answered busy, and core calls again. Defaults to
+	// CommandPreparer builds or validates dynamic command payloads for live
+	// sessions (dynamic_commands.go): required when Build declares dynamic
+	// commands with add or remove_prepare, refused otherwise. Run serves
+	// factory.commands.prepare for it.
+	CommandPreparer CommandPreparer
+	// MaxConcurrentDecisions is how many factory.compose, factory.preprocess,
+	// factory.postprocess and factory.commands.prepare calls are answered at
+	// once; one past it is answered busy, and core calls again. Defaults to
 	// DefaultMaxConcurrentDecisions.
 	MaxConcurrentDecisions int
 	// FactoryCommands are the code of the schema's factory commands, by
@@ -254,6 +259,9 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := checkProcessors(*cfg.Build, cfg.Preprocessors, cfg.Postprocessors); err != nil {
 		return fmt.Errorf("factory: %w", err)
 	}
+	if err := checkCommandPreparer(*cfg.Build, cfg.CommandPreparer); err != nil {
+		return fmt.Errorf("factory: %w", err)
+	}
 	if err := checkFactoryCommands(*cfg.Build, cfg.FactoryCommands); err != nil {
 		return fmt.Errorf("factory: %w", err)
 	}
@@ -289,7 +297,7 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.Core = lifecycle.NewCoreClient()
 	}
 	for _, typ := range []string{protocol.TypeFactoryBuild, protocol.TypeFactoryBuildCancel, protocol.TypeFactoryCompose,
-		protocol.TypeFactoryPreprocess, protocol.TypeFactoryPostprocess,
+		protocol.TypeFactoryPreprocess, protocol.TypeFactoryPostprocess, protocol.TypeFactoryCommandsPrepare,
 		protocol.TypeFactoryCommand, protocol.TypeFactoryCommandCancel} {
 		if _, taken := cfg.Handlers[typ]; taken {
 			return fmt.Errorf("factory: Handlers must not take %q", typ)
@@ -314,15 +322,21 @@ func Run(ctx context.Context, cfg Config) error {
 		comp := newComposer(cfg.Composers, transfers{http: cfg.HTTPClient, core: cfg.CoreURL}, cfg.MaxConcurrentDecisions, ctx, logger)
 		mc.Handlers[protocol.TypeFactoryCompose] = comp.handleCompose
 	}
+	decisionSlots := make(chan struct{}, cfg.MaxConcurrentDecisions)
 	if len(cfg.Preprocessors) > 0 || len(cfg.Postprocessors) > 0 {
 		proc := newProcessRunner(*cfg.Build, cfg.Preprocessors, cfg.Postprocessors, transfers{http: cfg.HTTPClient, core: cfg.CoreURL},
-			make(chan struct{}, cfg.MaxConcurrentDecisions), ctx, logger)
+			decisionSlots, ctx, logger)
 		if len(cfg.Preprocessors) > 0 {
 			mc.Handlers[protocol.TypeFactoryPreprocess] = proc.handlePreprocess
 		}
 		if len(cfg.Postprocessors) > 0 {
 			mc.Handlers[protocol.TypeFactoryPostprocess] = proc.handlePostprocess
 		}
+	}
+	if cfg.CommandPreparer != nil {
+		prep := newPrepareRunner(*cfg.Build, cfg.CommandPreparer, transfers{http: cfg.HTTPClient, core: cfg.CoreURL},
+			decisionSlots, ctx, logger)
+		mc.Handlers[protocol.TypeFactoryCommandsPrepare] = prep.handlePrepare
 	}
 	var cmds *commandRunner
 	if len(cfg.FactoryCommands) > 0 {

@@ -118,6 +118,29 @@ func PreprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Prepr
 	return rep.(protocol.PreprocessReply), nil
 }
 
+// PrepareCommandsOnce answers one factory.commands.prepare call in process,
+// without core or a broker, the way Run serves it.
+func PrepareCommandsOnce(ctx context.Context, schema protocol.BuildSchema, code CommandPreparer, req protocol.PrepareCommandsRequest,
+	hc *http.Client) (protocol.PrepareCommandsReply, error) {
+	if err := protocol.ValidateBuildSchema(schema); err != nil {
+		return protocol.PrepareCommandsReply{}, fmt.Errorf("invalid build schema: %w", err)
+	}
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	r := newPrepareRunner(schema, code, transfers{http: hc},
+		make(chan struct{}, 1), context.Background(), func() *slog.Logger { return slog.New(slog.DiscardHandler) })
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return protocol.PrepareCommandsReply{}, err
+	}
+	rep, err := r.handlePrepare(ctx, raw)
+	if err != nil {
+		return protocol.PrepareCommandsReply{}, err
+	}
+	return rep.(protocol.PrepareCommandsReply), nil
+}
+
 // PostprocessOnce answers one factory.postprocess call in process, without
 // core or a broker, the way Run serves it.
 func PostprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Postprocessor, req protocol.PostprocessRequest,

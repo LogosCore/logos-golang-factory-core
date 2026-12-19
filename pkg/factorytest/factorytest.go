@@ -53,6 +53,9 @@ func NewStore(t testing.TB) *Store {
 	return s
 }
 
+// Client returns an HTTP client configured to talk to the Store.
+func (s *Store) Client() *http.Client { return s.srv.Client() }
+
 func (s *Store) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -115,6 +118,20 @@ func (s *Store) takeFile(w http.ResponseWriter, r *http.Request, task string, bo
 
 // UploadURL is where a factory puts files for task: a call's UploadURL.
 func (s *Store) UploadURL(task string) string { return s.srv.URL + "/tasks/" + task + "/files" }
+
+// PayloadUploadURL is where a factory uploads a large factory.commands.prepare
+// payload for task.
+func (s *Store) PayloadUploadURL(task string) string {
+	return s.srv.URL + "/tasks/" + task + "/payload"
+}
+
+// Payload returns the raw payload uploaded to PayloadUploadURL(task), if any.
+func (s *Store) Payload(task string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	body, ok := s.uploads["/tasks/"+task+"/payload"]
+	return body, ok
+}
 
 // Link serves content at a link of its own, as core serves an end's data or
 // output that came by link (protocol.ComposeEnd.DataURL, OutURL).
@@ -392,6 +409,82 @@ func Postprocess(t testing.TB, schema protocol.BuildSchema, code factory.Postpro
 	ctx, cancel := context.WithDeadline(context.Background(), call.Deadline)
 	defer cancel()
 	return factory.PostprocessOnce(ctx, schema, code, call, store.srv.Client())
+}
+
+// PrepareCommands answers call with code, as factory.Run answers a
+// factory.commands.prepare (factory.PrepareCommandsOnce). It fills in missing
+// IDs, action ("add"), ops (from schema), deadline, upload URL, target,
+// platform, os and build.schema_version when omitted, and returns both the
+// wire reply and the effective payload bytes (inline or uploaded to store).
+func PrepareCommands(t testing.TB, schema protocol.BuildSchema, code factory.CommandPreparer, store *Store,
+	call protocol.PrepareCommandsRequest) (protocol.PrepareCommandsReply, []byte, error) {
+	t.Helper()
+	if store == nil {
+		store = NewStore(t)
+	}
+	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+		if *id == "" {
+			*id = protocol.NewID()
+		}
+	}
+	if call.Action == "" {
+		call.Action = protocol.PrepareActionAdd
+	}
+	if len(call.Ops) == 0 && len(call.Commands) > 0 {
+		for _, id := range call.Commands {
+			if cmd, ok := schema.Command(id); ok {
+				call.Ops = append(call.Ops, cmd.Op)
+			}
+		}
+	}
+	if call.Deadline.IsZero() {
+		call.Deadline = time.Now().Add(time.Minute)
+	}
+	if call.UploadURL == "" {
+		call.UploadURL = store.PayloadUploadURL(call.TaskID)
+	}
+	if call.Target == "" {
+		for _, tgt := range schema.Targets {
+			if !tgt.IsBundle() {
+				call.Target = tgt.ID
+				break
+			}
+		}
+	}
+	if call.Platform == "" {
+		if tgt, ok := schema.Target(call.Target); ok && len(tgt.Platforms) > 0 {
+			call.Platform = tgt.Platforms[0]
+		} else {
+			call.Platform = "any/any"
+		}
+	}
+	if call.OS == "" {
+		osName, _, _ := strings.Cut(call.Platform, "/")
+		if osName == "" || osName == "any" {
+			osName = "linux"
+		}
+		call.OS = osName
+	}
+	if call.Build.SchemaVersion == 0 {
+		call.Build.SchemaVersion = schema.Version
+	}
+	if err := call.Validate(); err != nil {
+		t.Fatalf("not a call core sends: %v", err)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), call.Deadline)
+	defer cancel()
+	rep, err := factory.PrepareCommandsOnce(ctx, schema, code, call, store.srv.Client())
+	if err != nil {
+		return rep, nil, err
+	}
+	if rep.PayloadUploaded {
+		b, ok := store.Payload(call.TaskID)
+		if !ok {
+			t.Fatalf("reply set payload_uploaded without uploading to store")
+		}
+		return rep, b, nil
+	}
+	return rep, rep.Payload, nil
 }
 
 // BuildArtifact serves content as a session's build's artifact, as a factory

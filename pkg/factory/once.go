@@ -207,6 +207,33 @@ func CommandOnce(ctx context.Context, schema protocol.BuildSchema, code FactoryC
 	}
 }
 
+// HelloOnce runs one factory.hello call in process, without core or a broker,
+// the way Run serves factory.hello: req is validated against schema, hook runs
+// with a HelloCall, and the validated FactoryHelloReply is returned.
+func HelloOnce(ctx context.Context, schema protocol.BuildSchema, hook HelloHook, req protocol.FactoryHelloRequest,
+	hc *http.Client, coreURL string) (protocol.FactoryHelloReply, error) {
+	if err := protocol.ValidateBuildSchema(schema); err != nil {
+		return protocol.FactoryHelloReply{}, fmt.Errorf("invalid build schema: %w", err)
+	}
+	if err := checkHelloHook(schema, hook); err != nil {
+		return protocol.FactoryHelloReply{}, err
+	}
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	r := newHelloRunner(schema, hook, transfers{http: hc, core: coreURL}, make(chan struct{}, 1), ctx,
+		func() *slog.Logger { return slog.New(slog.DiscardHandler) })
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return protocol.FactoryHelloReply{}, err
+	}
+	out, err := r.handleHello(ctx, raw)
+	if err != nil {
+		return protocol.FactoryHelloReply{}, err
+	}
+	return out.(protocol.FactoryHelloReply), nil
+}
+
 // commandTrap stands in for core for CommandOnce: it keeps a task's output,
 // checking each report as core does, and its result.
 type commandTrap struct {

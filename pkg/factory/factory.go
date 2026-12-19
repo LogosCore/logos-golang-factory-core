@@ -175,9 +175,15 @@ type Config struct {
 	// commands with add or remove_prepare, refused otherwise. Run serves
 	// factory.commands.prepare for it.
 	CommandPreparer CommandPreparer
+	// HelloHook handles factory.hello calls when a minion says hello
+	// (hello_hook.go): required when Build declares an enabled hello_hook on
+	// the schema or any minion target, refused otherwise. Run serves
+	// factory.hello for it.
+	HelloHook HelloHook
 	// MaxConcurrentDecisions is how many factory.compose, factory.preprocess,
-	// factory.postprocess and factory.commands.prepare calls are answered at
-	// once; one past it is answered busy, and core calls again. Defaults to
+	// factory.postprocess, factory.commands.prepare and factory.hello calls are
+	// answered at once; one past it is answered busy, and core calls again.
+	// Defaults to
 	// DefaultMaxConcurrentDecisions.
 	MaxConcurrentDecisions int
 	// FactoryCommands are the code of the schema's factory commands, by
@@ -262,6 +268,9 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := checkCommandPreparer(*cfg.Build, cfg.CommandPreparer); err != nil {
 		return fmt.Errorf("factory: %w", err)
 	}
+	if err := checkHelloHook(*cfg.Build, cfg.HelloHook); err != nil {
+		return fmt.Errorf("factory: %w", err)
+	}
 	if err := checkFactoryCommands(*cfg.Build, cfg.FactoryCommands); err != nil {
 		return fmt.Errorf("factory: %w", err)
 	}
@@ -298,7 +307,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	for _, typ := range []string{protocol.TypeFactoryBuild, protocol.TypeFactoryBuildCancel, protocol.TypeFactoryCompose,
 		protocol.TypeFactoryPreprocess, protocol.TypeFactoryPostprocess, protocol.TypeFactoryCommandsPrepare,
-		protocol.TypeFactoryCommand, protocol.TypeFactoryCommandCancel} {
+		protocol.TypeFactoryHello, protocol.TypeFactoryCommand, protocol.TypeFactoryCommandCancel} {
 		if _, taken := cfg.Handlers[typ]; taken {
 			return fmt.Errorf("factory: Handlers must not take %q", typ)
 		}
@@ -337,6 +346,11 @@ func Run(ctx context.Context, cfg Config) error {
 		prep := newPrepareRunner(*cfg.Build, cfg.CommandPreparer, transfers{http: cfg.HTTPClient, core: cfg.CoreURL},
 			decisionSlots, ctx, logger)
 		mc.Handlers[protocol.TypeFactoryCommandsPrepare] = prep.handlePrepare
+	}
+	if cfg.HelloHook != nil {
+		hh := newHelloRunner(*cfg.Build, cfg.HelloHook, transfers{http: cfg.HTTPClient, core: cfg.CoreURL},
+			decisionSlots, ctx, logger)
+		mc.Handlers[protocol.TypeFactoryHello] = hh.handleHello
 	}
 	var cmds *commandRunner
 	if len(cfg.FactoryCommands) > 0 {

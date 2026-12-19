@@ -320,7 +320,7 @@ func (m *manager) result(ctx context.Context, job *Job, res Result, err error) p
 		} else {
 			art.Traits = nil
 		}
-		r.Status, r.Artifact, r.Warnings = protocol.BuildSucceeded, &art, res.Warnings
+		r.Status, r.Artifact, r.Sidecars, r.Warnings = protocol.BuildSucceeded, &art, job.uploadedSidecars(), res.Warnings
 	}
 	if err != nil {
 		code, msg := CodeBuildFailed, err.Error()

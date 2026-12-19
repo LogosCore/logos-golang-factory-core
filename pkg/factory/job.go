@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -39,6 +40,7 @@ type Job struct {
 	closed   bool
 	unknown  map[string]bool
 	artifact *protocol.BuildArtifact
+	sidecars map[string]protocol.BuildSidecar
 }
 
 func newJob(req protocol.BuildRequest, target protocol.BuildTarget, steps []protocol.BuildStep, hc *http.Client, core string) *Job {
@@ -252,6 +254,79 @@ func (j *Job) uploaded() *protocol.BuildArtifact {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.artifact
+}
+
+// UploadSidecar uploads a named companion file (for example a linker .map,
+// debug symbols, or an obfuscation table) alongside the build's main artifact
+// and records its descriptor for factory.build.result. A second call with the
+// same key replaces the first.
+func (j *Job) UploadSidecar(ctx context.Context, key, filename, mediaType string, body io.Reader) error {
+	if !protocol.ValidSidecarKey(key) {
+		return Fail(CodeInvalidResult, fmt.Sprintf("sidecar key %q is invalid", key))
+	}
+	if j.Request.Sidecars == nil || !protocol.IsLink(j.Request.Sidecars.UploadURL) {
+		return fmt.Errorf("upload sidecar %q: core did not provide a sidecar upload URL", key)
+	}
+	j.mu.Lock()
+	_, exists := j.sidecars[key]
+	tooMany := !exists && len(j.sidecars) >= protocol.MaxBuildSidecars
+	j.mu.Unlock()
+	if tooMany {
+		return Fail(CodeInvalidResult, fmt.Sprintf("too many sidecars (at most %d)", protocol.MaxBuildSidecars))
+	}
+
+	limit := j.Request.Sidecars.MaxSize
+	spooled, n, sum, err := spool(body, limit)
+	switch {
+	case errors.Is(err, errTooLarge):
+		return Fail(CodeSidecarTooLarge, fmt.Sprintf("sidecar %q is larger than %d bytes", key, limit))
+	case err != nil:
+		return fmt.Errorf("spool sidecar %q: %w", key, err)
+	}
+	defer unspool(spooled)
+
+	sc := protocol.BuildSidecar{
+		Filename:  filename,
+		Size:      n,
+		SHA256:    sum,
+		MediaType: mediaType,
+	}
+	if err := sc.Validate(); err != nil {
+		return fmt.Errorf("upload sidecar %q: %w", key, err)
+	}
+
+	header := http.Header{
+		protocol.HeaderSidecarKey: {key},
+	}
+	if mediaType != "" {
+		header.Set("Content-Type", mediaType)
+	}
+	resp, err := j.put(ctx, j.Request.Sidecars.UploadURL, spooled, n, header)
+	if err != nil {
+		return fmt.Errorf("upload sidecar %q: %w", key, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("upload sidecar %q: %w", key, refusal(resp))
+	}
+
+	j.mu.Lock()
+	if j.sidecars == nil {
+		j.sidecars = make(map[string]protocol.BuildSidecar)
+	}
+	j.sidecars[key] = sc
+	j.mu.Unlock()
+	return nil
+}
+
+// uploadedSidecars returns a snapshot of the sidecars uploaded by UploadSidecar.
+func (j *Job) uploadedSidecars() map[string]protocol.BuildSidecar {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.sidecars) == 0 {
+		return nil
+	}
+	return maps.Clone(j.sidecars)
 }
 
 // close ends the job: later progress is dropped, and the log is closed.

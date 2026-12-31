@@ -28,7 +28,7 @@ func helloHookTestSchema(rehello bool) protocol.BuildSchema {
 		HelloHook: &protocol.BuildHelloHook{
 			Rehello:   rehello,
 			Timeout:   "5s",
-			APIScopes: []string{protocol.ScopeHostsWrite, protocol.ScopeSessionRead, protocol.ScopeBuildRead},
+			APIScopes: []string{protocol.ScopeMachinesWrite, protocol.ScopeSessionRead, protocol.ScopeBuildRead},
 		},
 		Targets: []protocol.BuildTarget{
 			{ID: "win", Format: protocol.FormatEXE, Platforms: []string{"windows/amd64"}},
@@ -51,7 +51,7 @@ func helloHookTestReq() protocol.FactoryHelloRequest {
 		MaxDataBytes: 1024,
 		Hello:        protocol.FactoryHelloInfo{OS: "windows", Arch: "amd64", Host: "WS-01"},
 		APIToken:     "lgf_testtoken",
-		APIScopes:    []string{protocol.ScopeHostsRead, protocol.ScopeHostsWrite, protocol.ScopeSessionRead, protocol.ScopeBuildRead},
+		APIScopes:    []string{protocol.ScopeMachinesRead, protocol.ScopeMachinesWrite, protocol.ScopeSessionRead, protocol.ScopeBuildRead},
 	}
 }
 
@@ -91,13 +91,13 @@ func TestHelloOnceAndAPIHelpers(t *testing.T) {
 	defer srv.Close()
 
 	hook := HelloHookFunc(func(ctx context.Context, c HelloCall) ([]byte, error) {
-		if !c.HasScope(protocol.ScopeHostsWrite) {
-			t.Fatal("expected hosts:write scope")
+		if !c.HasScope(protocol.ScopeMachinesWrite) {
+			t.Fatal("expected machines:write scope")
 		}
 		var out struct {
 			OK bool `json:"ok"`
 		}
-		if err := c.GraphQL(ctx, "mutation { createHost }", nil, &out, c.CallID+":1"); err != nil {
+		if err := c.GraphQL(ctx, "mutation { createMachine }", nil, &out, c.CallID+":1"); err != nil {
 			return nil, err
 		}
 		if !out.OK {

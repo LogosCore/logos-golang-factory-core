@@ -24,7 +24,7 @@ func TestTaskAPIGraphQLAndSessionBuild(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/graphql":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{"createHost": map[string]any{"id": "host-1"}},
+				"data": map[string]any{"createMachine": map[string]any{"id": "machine-1"}},
 			})
 		case "/api/factory/tasks/" + taskID + "/session":
 			_ = json.NewEncoder(w).Encode(protocol.SessionRecord{
@@ -61,26 +61,26 @@ func TestTaskAPIGraphQLAndSessionBuild(t *testing.T) {
 			OS:          "linux",
 			UploadURL:   "/api/factory/tasks/" + taskID + "/files?sig=1",
 			APIToken:    "lgf_secret_1",
-			APIScopes:   []string{protocol.ScopeSessionRead, protocol.ScopeBuildRead, protocol.ScopeHostsRead, protocol.ScopeHostsWrite},
+			APIScopes:   []string{protocol.ScopeSessionRead, protocol.ScopeBuildRead, protocol.ScopeMachinesRead, protocol.ScopeMachinesWrite},
 			Result:      protocol.PostprocessInput{OK: true},
 		},
 		transfers: tr,
 	}
 
-	if !call.HasScope(protocol.ScopeHostsWrite) || call.HasScope(protocol.ScopeWikiWrite) {
+	if !call.HasScope(protocol.ScopeMachinesWrite) || call.HasScope(protocol.ScopeWikiWrite) {
 		t.Fatalf("unexpected HasScope results on %v", call.APIScopes)
 	}
 
 	var gqlOut struct {
-		CreateHost struct {
+		CreateMachine struct {
 			ID string `json:"id"`
-		} `json:"createHost"`
+		} `json:"createMachine"`
 	}
-	err := call.GraphQL(context.Background(), `mutation { createHost { id } }`, map[string]any{"name": "box1"}, &gqlOut, taskID+":post:1")
+	err := call.GraphQL(context.Background(), `mutation { createMachine { id } }`, map[string]any{"name": "box1"}, &gqlOut, taskID+":post:1")
 	if err != nil {
 		t.Fatalf("GraphQL failed: %v", err)
 	}
-	if gotAuth != "Bearer lgf_secret_1" || gotIdem != taskID+":post:1" || gqlOut.CreateHost.ID != "host-1" {
+	if gotAuth != "Bearer lgf_secret_1" || gotIdem != taskID+":post:1" || gqlOut.CreateMachine.ID != "machine-1" {
 		t.Fatalf("auth=%q idem=%q out=%+v", gotAuth, gotIdem, gqlOut)
 	}
 

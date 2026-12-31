@@ -35,6 +35,7 @@ type Store struct {
 	uploads map[string][]byte // by path
 	put     map[string]Put    // by file id
 	links   int
+	graphql http.HandlerFunc
 }
 
 // Put is a file a factory put for a task: as core keeps it, and its bytes.
@@ -56,7 +57,26 @@ func NewStore(t testing.TB) *Store {
 // Client returns an HTTP client configured to talk to the Store.
 func (s *Store) Client() *http.Client { return s.srv.Client() }
 
+// OnGraphQL registers a handler for POST /api/v1/graphql requests made against
+// the Store during factorytest calls.
+func (s *Store) OnGraphQL(fn http.HandlerFunc) {
+	s.mu.Lock()
+	s.graphql = fn
+	s.mu.Unlock()
+}
+
 func (s *Store) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/graphql" {
+		s.mu.Lock()
+		fn := s.graphql
+		s.mu.Unlock()
+		if fn != nil {
+			fn(w, r)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		s.mu.Lock()
@@ -297,7 +317,7 @@ func Run(t testing.TB, schema protocol.BuildSchema, builder factory.Builder, sto
 // call that is not one core sends fails the test.
 func Compose(t testing.TB, code factory.Composer, store *Store, call protocol.ComposeRequest) (protocol.Decision, error) {
 	t.Helper()
-	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+	for _, id := range []*string{&call.TaskID, &call.OperationID, &call.SessionID, &call.BuildID} {
 		if *id == "" {
 			*id = protocol.NewID()
 		}
@@ -340,7 +360,7 @@ func Preprocess(t testing.TB, schema protocol.BuildSchema, code factory.Preproce
 	if store == nil {
 		store = NewStore(t)
 	}
-	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+	for _, id := range []*string{&call.TaskID, &call.OperationID, &call.SessionID, &call.BuildID} {
 		if *id == "" {
 			*id = protocol.NewID()
 		}
@@ -380,7 +400,7 @@ func Postprocess(t testing.TB, schema protocol.BuildSchema, code factory.Postpro
 	if store == nil {
 		store = NewStore(t)
 	}
-	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+	for _, id := range []*string{&call.TaskID, &call.OperationID, &call.SessionID, &call.BuildID} {
 		if *id == "" {
 			*id = protocol.NewID()
 		}
@@ -422,7 +442,7 @@ func PrepareCommands(t testing.TB, schema protocol.BuildSchema, code factory.Com
 	if store == nil {
 		store = NewStore(t)
 	}
-	for _, id := range []*string{&call.TaskID, &call.SessionID, &call.BuildID} {
+	for _, id := range []*string{&call.TaskID, &call.OperationID, &call.SessionID, &call.BuildID} {
 		if *id == "" {
 			*id = protocol.NewID()
 		}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/logoscore/logos-golang-protocol/protocol"
@@ -78,11 +79,24 @@ func BuildOnce(ctx context.Context, schema protocol.BuildSchema, b Builder, req 
 // CodePanic, protocol.CodeValidationFailed). The call's links are absolute
 // URLs (factorytest.Store's): there is no core whose paths they could be. It
 // is for testing composers.
+func originOf(rawURL string) string {
+	for _, scheme := range []string{"http://", "https://"} {
+		if strings.HasPrefix(rawURL, scheme) {
+			rest := rawURL[len(scheme):]
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				return rawURL[:len(scheme)+slash]
+			}
+			return rawURL
+		}
+	}
+	return ""
+}
+
 func ComposeOnce(ctx context.Context, code Composer, req protocol.ComposeRequest, hc *http.Client) (protocol.Decision, error) {
 	if hc == nil {
 		hc = &http.Client{}
 	}
-	c := newComposer(map[string]Composer{req.Command: code}, transfers{http: hc}, 1, context.Background(),
+	c := newComposer(map[string]Composer{req.Command: code}, transfers{http: hc, core: originOf(req.UploadURL)}, 1, context.Background(),
 		func() *slog.Logger { return slog.New(slog.DiscardHandler) })
 	raw, err := json.Marshal(req)
 	if err != nil {
@@ -105,7 +119,7 @@ func PreprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Prepr
 	if hc == nil {
 		hc = &http.Client{}
 	}
-	r := newProcessRunner(schema, map[string]Preprocessor{req.Command: code}, nil, transfers{http: hc},
+	r := newProcessRunner(schema, map[string]Preprocessor{req.Command: code}, nil, transfers{http: hc, core: originOf(req.UploadURL)},
 		make(chan struct{}, 1), context.Background(), func() *slog.Logger { return slog.New(slog.DiscardHandler) })
 	raw, err := json.Marshal(req)
 	if err != nil {
@@ -151,7 +165,7 @@ func PostprocessOnce(ctx context.Context, schema protocol.BuildSchema, code Post
 	if hc == nil {
 		hc = &http.Client{}
 	}
-	r := newProcessRunner(schema, nil, map[string]Postprocessor{req.Command: code}, transfers{http: hc},
+	r := newProcessRunner(schema, nil, map[string]Postprocessor{req.Command: code}, transfers{http: hc, core: originOf(req.UploadURL)},
 		make(chan struct{}, 1), context.Background(), func() *slog.Logger { return slog.New(slog.DiscardHandler) })
 	raw, err := json.Marshal(req)
 	if err != nil {
